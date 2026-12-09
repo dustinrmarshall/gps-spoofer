@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -73,6 +72,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import com.gpsspoofer.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +118,7 @@ fun MapScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var routeMode by rememberSaveable { mutableStateOf(false) }
     val routeModeNow by rememberUpdatedState(routeMode)
+    var centerOnNextMove by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::importTrack)
@@ -187,7 +189,12 @@ fun MapScreen(
         marker.position = p
         // Follow while walking; for a jump (teleport, real location) animate to the new spot.
         val jumped = com.gpsspoofer.app.movement.Geo.distance(lastPosition, state.position) > 200
-        if (jumped) mapView.controller.animateTo(p) else if (state.speedMps > 0f) mapView.controller.setCenter(p)
+        if (jumped || centerOnNextMove) {
+            mapView.controller.animateTo(p, 17.0, 600L)
+            centerOnNextMove = false
+        } else if (state.speedMps > 0f) {
+            mapView.controller.setCenter(p)
+        }
         lastPosition = state.position
         mapView.invalidate()
     }
@@ -310,8 +317,17 @@ fun MapScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                MapButton(Icons.Filled.Home, "Jump to my real location") { vm.jumpToRealLocation() }
-                MapButton(Icons.Filled.LocationOn, "Show spoofed location") { centerOn(state.position) }
+                // The crosshair is the familiar "my location" button: real-world position.
+                SmallFloatingActionButton(
+                    onClick = {
+                        centerOnNextMove = true
+                        vm.jumpToRealLocation()
+                    },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Icon(painterResource(R.drawable.ic_my_location), contentDescription = "Go to my real location")
+                }
                 MapButton(
                     if (state.overlayVisible) Icons.Filled.Close else Icons.Filled.Add,
                     if (state.overlayVisible) "Hide joystick" else "Show joystick",
@@ -323,7 +339,9 @@ fun MapScreen(
 
             Surface(shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp, tonalElevation = 2.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatusRow(state.running, state.position, state.speedMps)
+                    Box(Modifier.clickable { centerOn(state.position) }) {
+                        StatusRow(state.running, state.position, state.speedMps)
+                    }
 
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         SegmentedButton(

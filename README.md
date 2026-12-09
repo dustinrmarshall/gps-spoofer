@@ -8,7 +8,8 @@ jogging, biking or driving around manually.
 - **Mock location engine**: feeds fake fixes to the GPS and network providers and to Google
   Play's fused provider, from a foreground service.
 - **Map**: OpenStreetMap (no API key). Long-press to teleport, search a place or type `lat, lng`,
-  or tap the home button to jump to your real location (works while spoofing).
+  or tap the crosshair button to jump to your real location (works while spoofing). Tap the
+  status line in the bottom card to show the spoofed spot.
 - **Floating joystick**: floats over other apps. Tap its top bar to cycle Walk/Jog/Bike/Drive,
   drag the bar to move it, ✕ to hide it. Options for size, opacity, compact mode and auto-walk
   (let go and keep walking; tap the stick to stop).

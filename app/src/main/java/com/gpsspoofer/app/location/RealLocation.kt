@@ -26,7 +26,17 @@ object RealLocation {
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
 
-        // A fresh fix from whichever provider answers first.
+        fun lastKnownReal() = providers
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filterNot(::isMock)
+            .maxByOrNull { it.time }
+
+        // A real fix from the last minute is good enough and instant.
+        lastKnownReal()?.takeIf { System.currentTimeMillis() - it.time < 60_000 }?.let {
+            return LatLng(it.latitude, it.longitude)
+        }
+
+        // Otherwise a fresh fix from whichever provider answers first.
         val fresh = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { cont ->
                 val listeners = mutableListOf<LocationListener>()
@@ -56,10 +66,7 @@ object RealLocation {
                 }
             }
         }
-        val best = fresh ?: providers
-            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .filterNot(::isMock)
-            .maxByOrNull { it.time }
+        val best = fresh ?: lastKnownReal()
         return best?.let { LatLng(it.latitude, it.longitude) }
     }
 
