@@ -5,16 +5,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gpsspoofer.app.setup.SetupStep
 import org.osmdroid.config.Configuration
+
+private enum class Screen { MAP, SETUP, PLACES, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -29,15 +32,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 val missing by vm.missingSteps.collectAsStateWithLifecycle()
-                var showSetup by rememberSaveable { mutableStateOf(false) }
-                if (showSetup || missing.any { it != com.gpsspoofer.app.setup.SetupStep.OVERLAY }) {
-                    SetupScreen(
+                var screen by rememberSaveable { mutableStateOf(Screen.MAP) }
+                val blocked = missing.any { it != SetupStep.OVERLAY }
+                when {
+                    screen == Screen.SETUP || blocked -> SetupScreen(
                         missing = missing,
                         onRecheck = vm::refreshSetup,
-                        onDone = { showSetup = false },
+                        onDone = { screen = Screen.MAP },
                     )
-                } else {
-                    MapScreen(vm = vm, onOpenSetup = { showSetup = true })
+                    screen == Screen.PLACES -> PlacesScreen(vm, onBack = { screen = Screen.MAP })
+                    screen == Screen.SETTINGS -> SettingsScreen(
+                        vm,
+                        onBack = { screen = Screen.MAP },
+                        onOpenSetup = { screen = Screen.SETUP },
+                    )
+                    else -> MapScreen(
+                        vm = vm,
+                        onOpenSetup = { screen = Screen.SETUP },
+                        onOpenPlaces = { screen = Screen.PLACES },
+                        onOpenSettings = { screen = Screen.SETTINGS },
+                    )
                 }
             }
         }

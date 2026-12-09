@@ -3,8 +3,15 @@ package com.gpsspoofer.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import com.gpsspoofer.app.data.AppSettings
+import com.gpsspoofer.app.data.Place
+import com.gpsspoofer.app.data.PlacesStore
+import com.gpsspoofer.app.data.SettingsStore
 import com.gpsspoofer.app.data.SpoofRepository
 import com.gpsspoofer.app.data.SpoofState
+import com.gpsspoofer.app.route.RoadRouter
+import com.gpsspoofer.app.route.TrackFiles
 import com.gpsspoofer.app.movement.LatLng
 import com.gpsspoofer.app.service.SpoofService
 import com.gpsspoofer.app.setup.SetupChecks
@@ -24,6 +31,13 @@ data class SearchResult(val name: String, val position: LatLng)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val spoof: StateFlow<SpoofState> = SpoofRepository.state
+    val settings: StateFlow<AppSettings> = SettingsStore.settings
+    val favorites: StateFlow<List<Place>> = PlacesStore.favorites
+    val history: StateFlow<List<Place>> = PlacesStore.history
+
+    private val _busy = MutableStateFlow<String?>(null)
+    /** A short description of a background job in progress, such as road snapping. */
+    val busy: StateFlow<String?> = _busy.asStateFlow()
 
     private val _missingSteps = MutableStateFlow<List<SetupStep>>(emptyList())
     val missingSteps: StateFlow<List<SetupStep>> = _missingSteps.asStateFlow()
@@ -36,6 +50,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         SpoofRepository.load(app)
+        SettingsStore.load(app)
+        PlacesStore.load(app)
         refreshSetup()
     }
 
@@ -43,9 +59,104 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _missingSteps.value = SetupChecks.missing(getApplication())
     }
 
-    fun teleport(to: LatLng) {
+    fun teleport(to: LatLng, name: String? = null) {
         SpoofRepository.teleport(to)
         SpoofRepository.save(getApplication())
+        PlacesStore.recordVisit(getApplication(), Place(name ?: formatLatLng(to), to))
+    }
+
+    // Settings
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = SettingsStore.update(getApplication(), transform)
+
+    fun clearCooldown() = SpoofRepository.clearCooldown()
+
+    fun dismissError() = SpoofRepository.setError(null)
+
+    // Places
+
+    fun saveFavorite(name: String) {
+        val pos = spoof.value.position
+        PlacesStore.addFavorite(getApplication(), Place(name.ifBlank { formatLatLng(pos) }, pos))
+    }
+
+    fun removeFavorite(place: Place) = PlacesStore.removeFavorite(getApplication(), place)
+
+    fun clearHistory() = PlacesStore.clearHistory(getApplication())
+
+    // Routes
+
+    fun addWaypoint(p: LatLng) = SpoofRepository.addWaypoint(p)
+
+    fun undoWaypoint() = SpoofRepository.undoWaypoint()
+
+    fun clearRoute() = SpoofRepository.clearRoute()
+
+    fun cycleRepeat() = SpoofRepository.cycleRepeat()
+
+    fun toggleRoutePlaying() {
+        val s = spoof.value
+        if (s.route.playing) {
+            SpoofRepository.setRoutePlaying(false)
+            return
+        }
+        if (s.route.points.size < 2) return
+        // Start from the route's first point unless we're resuming part-way through.
+        if (s.route.progress <= 0.0 || s.route.progress >= s.route.lengthM - 0.5) {
+            SpoofRepository.teleport(s.route.points.first())
+        }
+        SpoofRepository.setRoutePlaying(true)
+        if (!s.running) SpoofService.start(getApplication())
+    }
+
+    fun snapRouteToRoads() {
+        val s = spoof.value
+        if (s.route.waypoints.size < 2) {
+            SpoofRepository.setError("Add at least two points to snap a route.")
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = "Snapping to roads..."
+            runCatching { withContext(Dispatchers.IO) { RoadRouter.route(s.route.waypoints, s.speedMode) } }
+                .onSuccess { SpoofRepository.setRoutePoints(it, snapped = true) }
+                .onFailure { SpoofRepository.setError("Road snapping failed: ${it.message}") }
+            _busy.value = null
+        }
+    }
+
+    fun importTrack(uri: Uri) {
+        viewModelScope.launch {
+            _busy.value = "Importing..."
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { TrackFiles.parse(it) }
+                }
+            }.onSuccess {
+                if (it.size < 2) SpoofRepository.setError("No track points found in that file.")
+                else SpoofRepository.setRoutePoints(simplify(it), snapped = false, asWaypoints = true)
+            }.onFailure { SpoofRepository.setError("Import failed: ${it.message}") }
+            _busy.value = null
+        }
+    }
+
+    fun exportTrack(uri: Uri) {
+        val points = spoof.value.route.points
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri)!!.use {
+                        it.write(TrackFiles.toGpx(points).toByteArray())
+                    }
+                }
+            }.onFailure { SpoofRepository.setError("Export failed: ${it.message}") }
+        }
+    }
+
+    /** Big tracks make the waypoint list unusable; keep at most ~2000 points. */
+    private fun simplify(points: List<LatLng>): List<LatLng> {
+        if (points.size <= 2000) return points
+        val stride = points.size / 2000 + 1
+        return points.filterIndexed { i, _ -> i % stride == 0 || i == points.lastIndex }
     }
 
     fun toggleSpoofing() {
@@ -108,6 +219,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        fun formatLatLng(p: LatLng) = String.format(java.util.Locale.US, "%.5f, %.5f", p.lat, p.lng)
+
         private val COORDS = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$""")
 
         fun parseCoordinates(text: String): LatLng? {

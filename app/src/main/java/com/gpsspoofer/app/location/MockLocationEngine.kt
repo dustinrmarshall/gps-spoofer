@@ -61,15 +61,15 @@ class MockLocationEngine(context: Context) : LocationEngine {
     }
 
     @SuppressLint("MissingPermission")
-    override fun publish(position: LatLng, bearingDeg: Float, speedMps: Float) {
+    override fun publish(position: LatLng, bearingDeg: Float, speedMps: Float, accuracyM: Float, altitudeM: Double) {
         for (name in added) {
-            val loc = buildLocation(name, position, bearingDeg, speedMps)
+            val loc = buildLocation(name, position, bearingDeg, speedMps, accuracyM, altitudeM)
             runCatching { lm.setTestProviderLocation(name, loc) }
                 .onFailure { Log.w(TAG, "setTestProviderLocation failed for $name", it) }
         }
         val client = fused ?: return
         runCatching {
-            client.setMockLocation(buildLocation(LocationManager.GPS_PROVIDER, position, bearingDeg, speedMps))
+            client.setMockLocation(buildLocation(LocationManager.GPS_PROVIDER, position, bearingDeg, speedMps, accuracyM, altitudeM))
         }
     }
 
@@ -82,12 +82,14 @@ class MockLocationEngine(context: Context) : LocationEngine {
         added.clear()
     }
 
-    private fun buildLocation(provider: String, p: LatLng, bearingDeg: Float, speedMps: Float) =
+    private fun buildLocation(
+        provider: String, p: LatLng, bearingDeg: Float, speedMps: Float, accuracyM: Float, altitudeM: Double,
+    ) =
         Location(provider).apply {
             latitude = p.lat
             longitude = p.lng
-            altitude = 10.0
-            accuracy = if (provider == LocationManager.GPS_PROVIDER) 4f else 12f
+            altitude = altitudeM
+            accuracy = if (provider == LocationManager.GPS_PROVIDER) accuracyM else accuracyM * 3f
             bearing = bearingDeg
             speed = speedMps
             time = System.currentTimeMillis()

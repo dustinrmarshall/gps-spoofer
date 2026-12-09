@@ -16,23 +16,29 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.gpsspoofer.app.R
+import com.gpsspoofer.app.data.SettingsStore
 import com.gpsspoofer.app.data.SpoofRepository
 import com.gpsspoofer.app.location.LocationEngine
 import com.gpsspoofer.app.location.MockLocationEngine
 import com.gpsspoofer.app.movement.Geo
 import com.gpsspoofer.app.movement.Joystick
+import com.gpsspoofer.app.movement.Realism
 import com.gpsspoofer.app.overlay.JoystickOverlay
+import com.gpsspoofer.app.route.Route
+import com.gpsspoofer.app.route.RoutePlayer
 import com.gpsspoofer.app.ui.MainActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service that owns the mock providers. It ticks a few times a second: applies the
- * joystick to the position, then publishes the fix. It also hosts the floating joystick.
+ * Foreground service that owns the mock providers. It ticks five times a second: works out the
+ * target velocity from the joystick, auto-walk or the playing route, eases toward it, then
+ * publishes a (optionally jittered) fix. It also hosts the floating joystick.
  */
 class SpoofService : LifecycleService() {
 
@@ -40,20 +46,48 @@ class SpoofService : LifecycleService() {
     private var overlay: JoystickOverlay? = null
     private var tickJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var lastSave = 0L
+    private val realism = Realism()
+
+    // Movement state kept between ticks.
+    private var currentSpeed = 0.0
+    private var heading = 0.0
+    private var lockedX = 0f
+    private var lockedY = 0f
+    private var player: RoutePlayer? = null
+    private var playerVersion = -1
 
     override fun onCreate() {
         super.onCreate()
         SpoofRepository.load(this)
+        SettingsStore.load(this)
         overlay = JoystickOverlay(this)
         lifecycleScope.launch {
-            SpoofRepository.state.distinctUntilChangedBy { it.speedMode }.collect { overlay?.refresh() }
+            SpoofRepository.state.map { it.speedMode to it.autoWalkLocked }.distinctUntilChanged()
+                .collect { overlay?.refresh() }
+        }
+        lifecycleScope.launch {
+            SettingsStore.settings.map { Triple(it.joystickSizeDp, it.joystickOpacity, it.compactJoystick) }
+                .distinctUntilChanged()
+                .collect { overlay?.rebuild() }
+        }
+        lifecycleScope.launch {
+            SpoofRepository.state.map { it.route.playing to (it.route.points.size >= 2) }.distinctUntilChanged()
+                .collect { if (tickJob?.isActive == true) updateNotification() }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
+            null -> {
+                // Android restarted us after killing the process (START_STICKY).
+                if (SettingsStore.settings.value.resumeAfterRestart && SpoofRepository.wasRunning(this)) {
+                    startSpoofing()
+                } else {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
             ACTION_STOP -> {
                 shutdown()
                 return START_NOT_STICKY
@@ -69,6 +103,11 @@ class SpoofService : LifecycleService() {
                     return START_NOT_STICKY
                 }
             }
+            ACTION_TOGGLE_ROUTE -> {
+                startSpoofing()
+                val r = SpoofRepository.state.value.route
+                SpoofRepository.setRoutePlaying(!r.playing)
+            }
             else -> startSpoofing()
         }
         return START_STICKY
@@ -80,7 +119,7 @@ class SpoofService : LifecycleService() {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
         } catch (e: Exception) {
-            // Usually: location permission missing on Android 14+.
+            // Usually: location permission missing on Android 14+, or started from the background.
             SpoofRepository.setError("Could not start: ${e.message}")
             stopSelf()
             return
@@ -96,6 +135,7 @@ class SpoofService : LifecycleService() {
         }
         engine = e
         SpoofRepository.setRunning(true)
+        SpoofRepository.save(this)
         acquireWakeLock()
         tickJob = lifecycleScope.launch { tickLoop() }
     }
@@ -103,31 +143,97 @@ class SpoofService : LifecycleService() {
     private suspend fun tickLoop() {
         var last = SystemClock.elapsedRealtime()
         var lastPublish = 0L
+        var lastSave = 0L
         while (currentCoroutineContext().isActive) {
             val now = SystemClock.elapsedRealtime()
-            val dt = (now - last) / 1000.0
+            val dt = ((now - last) / 1000.0).coerceAtMost(2.0)
             last = now
-
-            val s = SpoofRepository.state.value
-            val step = Joystick.step(SpoofRepository.stickX, SpoofRepository.stickY, s.speedMode, dt)
-            if (step != null) {
-                val next = Geo.offset(s.position, step.bearingDeg, step.meters)
-                SpoofRepository.move(next, step.bearingDeg.toFloat(), step.speedMps.toFloat())
-            } else if (s.speedMps != 0f) {
-                SpoofRepository.stopMoving()
-            }
+            val moving = tick(dt)
 
             // Publish at least once a second, and on every tick while moving.
-            if (step != null || now - lastPublish >= 1000) {
-                val cur = SpoofRepository.state.value
-                engine?.publish(cur.position, cur.bearingDeg, cur.speedMps)
+            if (moving || now - lastPublish >= 1000) {
+                publish()
                 lastPublish = now
             }
             if (now - lastSave > 5000) {
-                SpoofRepository.save(this@SpoofService)
+                SpoofRepository.save(this)
                 lastSave = now
             }
             delay(TICK_MS)
+        }
+    }
+
+    /** Advances one tick. Returns true when the position changed. */
+    private fun tick(dt: Double): Boolean {
+        val s = SpoofRepository.state.value
+        val settings = SettingsStore.settings.value
+        val accel = Realism.accelerationFor(s.speedMode)
+
+        // 1. Joystick, either held or locked by auto-walk.
+        val sx = SpoofRepository.stickX
+        val sy = SpoofRepository.stickY
+        var stick = Joystick.step(sx, sy, s.speedMode, 1.0)
+        if (stick != null) {
+            lockedX = sx
+            lockedY = sy
+            if (settings.autoWalk && !s.autoWalkLocked) SpoofRepository.setAutoWalkLocked(true)
+        } else if (settings.autoWalk && s.autoWalkLocked) {
+            stick = Joystick.step(lockedX, lockedY, s.speedMode, 1.0)
+        }
+        if (stick != null) {
+            if (s.route.playing) SpoofRepository.setRoutePlaying(false)
+            heading = stick.bearingDeg
+            return moveFreely(s.position, stick.speedMps, accel, dt, settings.smoothSpeed)
+        }
+
+        // 2. Route playback.
+        if (s.route.playing && s.route.points.size >= 2) {
+            val p = playerFor(s.route.points, s.route.version, s.route.progress)
+            p.repeat = s.route.repeat
+            val target = s.speedMode.metersPerSecond
+            currentSpeed = if (settings.smoothSpeed) Realism.easeSpeed(currentSpeed, target, accel, dt) else target
+            val sample = p.advance(currentSpeed * dt)
+            heading = sample.bearingDeg
+            SpoofRepository.move(sample.position, heading.toFloat(), currentSpeed.toFloat())
+            SpoofRepository.setRouteProgress(p.progress, p.finished)
+            if (p.finished) currentSpeed = 0.0
+            return true
+        }
+
+        // 3. Idle: coast to a stop.
+        if (currentSpeed > 0.0) return moveFreely(s.position, 0.0, accel * 2, dt, settings.smoothSpeed)
+        if (s.speedMps != 0f) SpoofRepository.stopMoving()
+        return false
+    }
+
+    private fun moveFreely(from: com.gpsspoofer.app.movement.LatLng, target: Double, accel: Double, dt: Double, smooth: Boolean): Boolean {
+        currentSpeed = if (smooth) Realism.easeSpeed(currentSpeed, target, accel, dt) else target
+        if (currentSpeed <= 0.0) {
+            SpoofRepository.stopMoving()
+            return false
+        }
+        val next = Geo.offset(from, heading, currentSpeed * dt)
+        SpoofRepository.move(next, heading.toFloat(), currentSpeed.toFloat())
+        return true
+    }
+
+    private fun playerFor(points: List<com.gpsspoofer.app.movement.LatLng>, version: Int, progress: Double): RoutePlayer {
+        val existing = player
+        if (existing != null && playerVersion == version) return existing
+        return RoutePlayer(Route(points)).also {
+            if (progress > 0.0) it.advance(progress)
+            player = it
+            playerVersion = version
+        }
+    }
+
+    private fun publish() {
+        val cur = SpoofRepository.state.value
+        if (SettingsStore.settings.value.jitter) {
+            val fix = realism.jitter(cur.position)
+            engine?.publish(fix.position, cur.bearingDeg, cur.speedMps, fix.accuracy, fix.altitude)
+        } else {
+            engine?.publish(cur.position, cur.bearingDeg, cur.speedMps, 4f, 10.0)
         }
     }
 
@@ -146,16 +252,30 @@ class SpoofService : LifecycleService() {
         overlay?.hide()
         engine?.stop()
         engine = null
+        currentSpeed = 0.0
         wakeLock?.takeIf { it.isHeld }?.release()
-        SpoofRepository.save(this)
+        SpoofRepository.setRoutePlaying(false)
         SpoofRepository.setRunning(false)
+        SpoofRepository.save(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        if (engine != null) shutdown()
+        if (engine != null) {
+            // Killed without an explicit stop: keep wasRunning so a restart can resume.
+            tickJob?.cancel()
+            overlay?.hide()
+            engine?.stop()
+            engine = null
+            wakeLock?.takeIf { it.isHeld }?.release()
+        }
         super.onDestroy()
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
     private fun buildNotification(): Notification {
@@ -169,15 +289,20 @@ class SpoofService : LifecycleService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), flags)
         val joystick = PendingIntent.getService(this, 2, intent(this, ACTION_SHOW_JOYSTICK), flags)
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val route = SpoofRepository.state.value.route
+        val b = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Spoofing location")
+            .setContentTitle(if (route.playing) "Walking route" else "Spoofing location")
             .setContentText("Tap to open the map")
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .addAction(0, "Joystick", joystick)
-            .addAction(0, "Stop", stop)
-            .build()
+        if (route.points.size >= 2) {
+            val toggle = PendingIntent.getService(this, 3, intent(this, ACTION_TOGGLE_ROUTE), flags)
+            b.addAction(0, if (route.playing) "Pause route" else "Play route", toggle)
+        }
+        return b.addAction(0, "Stop", stop).build()
     }
 
     companion object {
@@ -185,6 +310,7 @@ class SpoofService : LifecycleService() {
         const val ACTION_STOP = "com.gpsspoofer.app.STOP"
         const val ACTION_SHOW_JOYSTICK = "com.gpsspoofer.app.SHOW_JOYSTICK"
         const val ACTION_HIDE_JOYSTICK = "com.gpsspoofer.app.HIDE_JOYSTICK"
+        const val ACTION_TOGGLE_ROUTE = "com.gpsspoofer.app.TOGGLE_ROUTE"
         private const val CHANNEL_ID = "spoof"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 200L
