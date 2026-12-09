@@ -14,7 +14,8 @@ import androidx.core.content.ContextCompat
 enum class SetupStep(val title: String, val help: String) {
     DEVELOPER_OPTIONS(
         "Turn on Developer options",
-        "Settings > About phone, then tap Build number 7 times.",
+        "Settings > About phone, then tap Build number 7 times. Some phones don't report this; " +
+            "if yours is already on, skip to selecting the mock location app.",
     ),
     LOCATION_PERMISSION(
         "Allow location access",
@@ -37,9 +38,7 @@ enum class SetupStep(val title: String, val help: String) {
 object SetupChecks {
 
     fun isDone(context: Context, step: SetupStep): Boolean = when (step) {
-        SetupStep.DEVELOPER_OPTIONS -> Settings.Global.getInt(
-            context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0,
-        ) != 0
+        SetupStep.DEVELOPER_OPTIONS -> developerOptionsEnabled(context)
         SetupStep.LOCATION_PERMISSION -> granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
         SetupStep.NOTIFICATIONS -> Build.VERSION.SDK_INT < 33 ||
             granted(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -49,8 +48,26 @@ object SetupChecks {
 
     fun missing(context: Context): List<SetupStep> = SetupStep.entries.filterNot { isDone(context, it) }
 
-    /** Steps that block spoofing. The overlay is optional; the map works without it. */
-    fun blocking(context: Context): List<SetupStep> = missing(context) - SetupStep.OVERLAY
+    /**
+     * Steps that block spoofing. The overlay is optional, and Developer options only matter as
+     * the way to reach the mock location setting, so neither blocks on its own.
+     */
+    fun blocking(context: Context): List<SetupStep> =
+        missing(context) - SetupStep.OVERLAY - SetupStep.DEVELOPER_OPTIONS
+
+    /**
+     * Stock Android keeps this flag in Settings.Global, but some OEM builds keep it in
+     * Settings.Secure or don't update it at all. If this app is already the mock location app,
+     * Developer options must be on, whatever the flag says.
+     */
+    fun developerOptionsEnabled(context: Context): Boolean {
+        val r = context.contentResolver
+        @Suppress("DEPRECATION")
+        return Settings.Global.getInt(r, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0 ||
+            Settings.Secure.getInt(r, Settings.Secure.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0 ||
+            Settings.Global.getInt(r, Settings.Global.ADB_ENABLED, 0) != 0 ||
+            isMockLocationApp(context)
+    }
 
     private fun granted(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED

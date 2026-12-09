@@ -98,7 +98,7 @@ fun SetupScreen(missing: List<SetupStep>, onRecheck: () -> Unit, onDone: () -> U
                 OutlinedButton(onClick = onRecheck) { Text("Check again") }
                 Button(
                     onClick = onDone,
-                    enabled = missing.all { it == SetupStep.OVERLAY },
+                    enabled = missing.all { it == SetupStep.OVERLAY || it == SetupStep.DEVELOPER_OPTIONS },
                 ) { Text("Continue") }
             }
         }

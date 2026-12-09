@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 val missing by vm.missingSteps.collectAsStateWithLifecycle()
                 var screen by rememberSaveable { mutableStateOf(Screen.MAP) }
-                val blocked = missing.any { it != SetupStep.OVERLAY }
+                val blocked = missing.any { it != SetupStep.OVERLAY && it != SetupStep.DEVELOPER_OPTIONS }
                 when {
                     screen == Screen.SETUP || blocked -> SetupScreen(
                         missing = missing,
