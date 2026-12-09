@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GPS Spoofer</string>
+    <string name="notif_channel">Spoofing status</string>
+</resources>
