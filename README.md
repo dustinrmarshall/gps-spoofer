@@ -15,8 +15,9 @@ jogging, biking or driving around manually.
 
 ## Install
 
-Every push builds a debug APK on GitHub Actions. Open the latest **Android build** run and
-download the `gps-spoofer-debug-apk` artifact, unzip it and install the APK.
+Every push builds a debug APK on GitHub Actions and publishes it to the
+[latest-debug release](../../releases/tag/latest-debug). Download `gps-spoofer-debug.apk` there
+and install it.
 
 On the phone:
 

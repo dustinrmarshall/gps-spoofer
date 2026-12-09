@@ -6,12 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -27,7 +30,19 @@ jobs:
           grep -E '^e: |error:|What went wrong|FAILED|> ' build.log | head -40 | while IFS= read -r line; do
             echo "::error::${line//%/%25}"
           done
+      # Download link that does not depend on the account's Actions artifact storage quota.
+      - name: Publish APK to the latest-debug release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk gps-spoofer-debug.apk
+          gh release delete latest-debug --cleanup-tag -y || true
+          gh release create latest-debug gps-spoofer-debug.apk --prerelease \
+            --target "$GITHUB_SHA" --title "Latest debug build" \
+            --notes "Debug APK built from $GITHUB_SHA on $GITHUB_REF_NAME."
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: gps-spoofer-debug-apk
           path: app/build/outputs/apk/debug/*.apk
