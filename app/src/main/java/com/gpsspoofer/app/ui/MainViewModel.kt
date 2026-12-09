@@ -10,6 +10,7 @@ import com.gpsspoofer.app.data.PlacesStore
 import com.gpsspoofer.app.data.SettingsStore
 import com.gpsspoofer.app.data.SpoofRepository
 import com.gpsspoofer.app.data.SpoofState
+import com.gpsspoofer.app.location.RealLocation
 import com.gpsspoofer.app.route.RoadRouter
 import com.gpsspoofer.app.route.TrackFiles
 import com.gpsspoofer.app.movement.LatLng
@@ -159,6 +160,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return points.filterIndexed { i, _ -> i % stride == 0 || i == points.lastIndex }
     }
 
+    /**
+     * Moves the spoofed position to where the phone really is. While spoofing, the service has
+     * to pause its fake providers to read the real position, so it does the work.
+     */
+    fun jumpToRealLocation() {
+        if (spoof.value.running) {
+            SpoofService.jumpToRealLocation(getApplication())
+            return
+        }
+        viewModelScope.launch {
+            SpoofRepository.setStatus("Finding your real location...")
+            val real = RealLocation.current(getApplication())
+            SpoofRepository.setStatus(null)
+            if (real != null) teleport(real, "My real location")
+            else SpoofRepository.setError("Couldn't get your real location. Is location turned on?")
+        }
+    }
+
     fun toggleSpoofing() {
         if (spoof.value.running) SpoofService.stop(getApplication()) else SpoofService.start(getApplication())
     }
@@ -169,6 +188,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cycleSpeed() = SpoofRepository.cycleSpeed()
+
+    fun setSpeed(mode: com.gpsspoofer.app.movement.SpeedMode) = SpoofRepository.setSpeed(mode)
 
     fun clearResults() {
         _results.value = emptyList()

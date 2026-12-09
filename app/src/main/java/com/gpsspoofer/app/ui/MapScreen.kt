@@ -3,43 +3,60 @@ package com.gpsspoofer.app.ui
 import android.graphics.Color as AndroidColor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,14 +69,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gpsspoofer.app.data.CooldownState
 import com.gpsspoofer.app.movement.LatLng
+import com.gpsspoofer.app.movement.SpeedMode
 import com.gpsspoofer.app.setup.SetupChecks
 import com.gpsspoofer.app.setup.SetupStep
 import kotlinx.coroutines.delay
@@ -73,6 +95,11 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
 
+/**
+ * Layout: a search bar on top with banners under it, a column of round map buttons on the
+ * right, and one control card at the bottom with status, mode, speed and the main button.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(
     vm: MainViewModel,
@@ -102,6 +129,7 @@ fun MapScreen(
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            isTilesScaledToDpi = true
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(17.0)
         }
@@ -109,7 +137,7 @@ fun MapScreen(
     val routeLine = remember {
         Polyline(mapView).apply {
             outlinePaint.color = AndroidColor.argb(220, 30, 136, 229)
-            outlinePaint.strokeWidth = 10f
+            outlinePaint.strokeWidth = 12f
             mapView.overlays.add(this)
         }
     }
@@ -127,6 +155,7 @@ fun MapScreen(
             0,
             MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                    focus.clearFocus()
                     if (p == null || !routeModeNow) return false
                     vm.addWaypoint(LatLng(p.latitude, p.longitude))
                     return true
@@ -147,20 +176,25 @@ fun MapScreen(
         }
     }
 
+    fun centerOn(p: LatLng) = mapView.controller.animateTo(GeoPoint(p.lat, p.lng))
+
     LaunchedEffect(Unit) {
         mapView.controller.setCenter(GeoPoint(state.position.lat, state.position.lng))
     }
+    var lastPosition by remember { mutableStateOf(state.position) }
     LaunchedEffect(state.position) {
         val p = GeoPoint(state.position.lat, state.position.lng)
         marker.position = p
-        if (state.speedMps > 0f) mapView.controller.setCenter(p)
+        // Follow while walking; for a jump (teleport, real location) animate to the new spot.
+        val jumped = com.gpsspoofer.app.movement.Geo.distance(lastPosition, state.position) > 200
+        if (jumped) mapView.controller.animateTo(p) else if (state.speedMps > 0f) mapView.controller.setCenter(p)
+        lastPosition = state.position
         mapView.invalidate()
     }
     LaunchedEffect(state.route.version) {
         routeLine.setPoints(state.route.points.map { GeoPoint(it.lat, it.lng) })
         waypointMarkers.forEach { mapView.overlays.remove(it) }
         waypointMarkers.clear()
-        // Mark the waypoints the user placed, but not every point of a long imported track.
         if (state.route.waypoints.size <= 50) {
             state.route.waypoints.forEachIndexed { i, w ->
                 waypointMarkers += Marker(mapView).apply {
@@ -177,19 +211,20 @@ fun MapScreen(
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 
+        // Top: search and banners.
         Column(
             Modifier
-                .safeDrawingPadding()
-                .padding(12.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp) {
-                OutlinedTextField(
+            Surface(shape = RoundedCornerShape(28.dp), shadowElevation = 6.dp, tonalElevation = 2.dp) {
+                TextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search a place or type lat, lng") },
+                    placeholder = { Text("Search places or lat, lng") },
                     singleLine = true,
                     leadingIcon = {
                         if (searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -203,7 +238,7 @@ fun MapScreen(
                                 }
                             }
                             IconButton(onClick = onOpenPlaces) {
-                                Icon(Icons.Filled.Star, contentDescription = "Favorites and history")
+                                Icon(Icons.Filled.Star, contentDescription = "Favorites and recent")
                             }
                             IconButton(onClick = onOpenSettings) {
                                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
@@ -215,141 +250,213 @@ fun MapScreen(
                         vm.search(query)
                         focus.clearFocus()
                     }),
-                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    ),
                 )
             }
             if (results.isNotEmpty()) {
                 Surface(shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
-                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                    LazyColumn(Modifier.heightIn(max = 300.dp)) {
                         items(results) { r ->
-                            Text(
-                                r.name,
+                            Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .clickable {
                                         vm.teleport(r.position, r.name)
-                                        mapView.controller.animateTo(GeoPoint(r.position.lat, r.position.lng))
                                         vm.clearResults()
+                                        query = ""
                                     }
-                                    .padding(14.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.LocationOn, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                             HorizontalDivider()
                         }
                     }
                 }
             }
             state.lastError?.let {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.clickable { vm.dismissError() },
-                ) {
-                    Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
-                }
+                Banner(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, vm::dismissError)
             }
-            if (settings.showCooldown) state.cooldown?.let { CooldownBanner(it, vm::clearCooldown) }
-            busy?.let {
-                Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
-                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            (state.status ?: busy)?.let {
+                Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp, shadowElevation = 3.dp) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text(it, Modifier.padding(start = 8.dp))
+                        Text(it, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
+            if (settings.showCooldown) state.cooldown?.let { CooldownBanner(it, vm::clearCooldown) }
         }
 
+        // Bottom: map buttons on the right, then the control card.
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .safeDrawingPadding()
+                .navigationBarsPadding()
                 .padding(12.dp)
                 .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp, shadowElevation = 3.dp) {
-                Text(
-                    String.format(Locale.US, "%.6f, %.6f", state.position.lat, state.position.lng) +
-                        if (state.speedMps > 0f) String.format(Locale.US, "  ·  %.1f m/s", state.speedMps) else "",
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-
-            if (routeMode) {
-                RoutePanel(
-                    vm = vm,
-                    onImport = { importLauncher.launch(arrayOf("*/*")) },
-                    onExport = { exportLauncher.launch("route.gpx") },
-                )
-            }
-
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.align(Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                FilterChip(
-                    selected = routeMode,
-                    onClick = { routeMode = !routeMode },
-                    label = { Text("Route") },
-                    leadingIcon = { Icon(Icons.Filled.Menu, null, Modifier.size(18.dp)) },
-                )
-                AssistChip(onClick = vm::cycleSpeed, label = { Text(state.speedMode.label) })
-                AssistChip(
-                    onClick = {
-                        if (SetupChecks.isDone(context, SetupStep.OVERLAY)) vm.toggleJoystick() else onOpenSetup()
-                    },
-                    label = { Text(if (state.overlayVisible) "Hide joystick" else "Joystick") },
-                )
-                AssistChip(
-                    onClick = { mapView.controller.animateTo(GeoPoint(state.position.lat, state.position.lng)) },
-                    label = { Text("Center") },
-                    leadingIcon = { Icon(Icons.Filled.LocationOn, null, Modifier.size(18.dp)) },
-                )
+                MapButton(Icons.Filled.Home, "Jump to my real location") { vm.jumpToRealLocation() }
+                MapButton(Icons.Filled.LocationOn, "Show spoofed location") { centerOn(state.position) }
+                MapButton(
+                    if (state.overlayVisible) Icons.Filled.Close else Icons.Filled.Add,
+                    if (state.overlayVisible) "Hide joystick" else "Show joystick",
+                    highlighted = state.overlayVisible,
+                ) {
+                    if (SetupChecks.isDone(context, SetupStep.OVERLAY)) vm.toggleJoystick() else onOpenSetup()
+                }
             }
-            ExtendedFloatingActionButton(
-                onClick = vm::toggleSpoofing,
-                icon = { Icon(if (state.running) Icons.Filled.Close else Icons.Filled.PlayArrow, null) },
-                text = { Text(if (state.running) "Stop spoofing" else "Start spoofing") },
-                containerColor = if (state.running) MaterialTheme.colorScheme.errorContainer
-                else MaterialTheme.colorScheme.primaryContainer,
-            )
-            Text(
-                if (routeMode) "Tap the map to add route points." else "Long-press the map to teleport.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+
+            Surface(shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp, tonalElevation = 2.dp) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatusRow(state.running, state.position, state.speedMps)
+
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = !routeMode,
+                            onClick = { routeMode = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        ) { Text("Teleport") }
+                        SegmentedButton(
+                            selected = routeMode,
+                            onClick = { routeMode = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        ) { Text("Route") }
+                    }
+
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        SpeedMode.entries.forEachIndexed { i, mode ->
+                            SegmentedButton(
+                                selected = state.speedMode == mode,
+                                onClick = { vm.setSpeed(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(i, SpeedMode.entries.size),
+                                icon = {},
+                            ) { Text(mode.label, maxLines = 1) }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = routeMode) {
+                        RouteControls(
+                            vm = vm,
+                            onImport = { importLauncher.launch(arrayOf("*/*")) },
+                            onExport = { exportLauncher.launch("route.gpx") },
+                        )
+                    }
+
+                    Text(
+                        if (routeMode) "Tap the map to add route points." else "Long-press the map to teleport.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Button(
+                        onClick = vm::toggleSpoofing,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = if (state.running) ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ) else ButtonDefaults.buttonColors(),
+                    ) {
+                        Icon(if (state.running) Icons.Filled.Close else Icons.Filled.PlayArrow, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (state.running) "Stop spoofing" else "Start spoofing", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RoutePanel(vm: MainViewModel, onImport: () -> Unit, onExport: () -> Unit) {
+private fun MapButton(icon: ImageVector, label: String, highlighted: Boolean = false, onClick: () -> Unit) {
+    SmallFloatingActionButton(
+        onClick = onClick,
+        shape = CircleShape,
+        containerColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+    ) {
+        Icon(icon, contentDescription = label)
+    }
+}
+
+@Composable
+private fun StatusRow(running: Boolean, position: LatLng, speedMps: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(10.dp)
+                .background(if (running) Color(0xFF43A047) else Color(0xFF9E9E9E), CircleShape),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (running) "Spoofing" else "Not spoofing",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            String.format(Locale.US, "%.5f, %.5f", position.lat, position.lng) +
+                if (speedMps > 0f) String.format(Locale.US, " · %.1f m/s", speedMps) else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun RouteControls(vm: MainViewModel, onImport: () -> Unit, onExport: () -> Unit) {
     val state by vm.spoof.collectAsStateWithLifecycle()
     val r = state.route
-    Surface(shape = MaterialTheme.shapes.large, tonalElevation = 3.dp, shadowElevation = 4.dp) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                if (r.points.size < 2) "${r.waypoints.size} point(s). Add at least two."
-                else String.format(
-                    Locale.US, "%d points · %.2f km%s · %.0f%% done",
-                    r.waypoints.size, r.lengthM / 1000.0, if (r.snapped) " on roads" else "",
-                    if (r.lengthM > 0) r.progress / r.lengthM * 100 else 0.0,
-                ),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton(onClick = vm::toggleRoutePlaying, enabled = r.points.size >= 2) {
-                    Text(if (r.playing) "Pause" else "Play")
-                }
-                TextButton(onClick = vm::cycleRepeat) { Text(r.repeat.label) }
-                TextButton(onClick = vm::snapRouteToRoads, enabled = r.waypoints.size >= 2) { Text("Snap to roads") }
-                TextButton(onClick = vm::undoWaypoint, enabled = r.waypoints.isNotEmpty()) { Text("Undo") }
-                TextButton(onClick = vm::clearRoute, enabled = r.waypoints.isNotEmpty()) { Text("Clear") }
-                TextButton(onClick = onImport) { Text("Import") }
-                TextButton(onClick = onExport, enabled = r.points.size >= 2) { Text("Export") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            if (r.points.size < 2) "${r.waypoints.size} point(s). Add at least two."
+            else String.format(
+                Locale.US, "%d points · %.2f km%s · %.0f%% done",
+                r.waypoints.size, r.lengthM / 1000.0, if (r.snapped) " on roads" else "",
+                if (r.lengthM > 0) r.progress / r.lengthM * 100 else 0.0,
+            ),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(onClick = vm::toggleRoutePlaying, enabled = r.points.size >= 2) {
+                Icon(if (r.playing) Icons.Filled.Close else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (r.playing) "Pause" else "Play")
             }
+            OutlinedButton(onClick = vm::cycleRepeat) {
+                Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(r.repeat.label)
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = vm::snapRouteToRoads, enabled = r.waypoints.size >= 2) { Text("Snap to roads") }
+            TextButton(onClick = vm::undoWaypoint, enabled = r.waypoints.isNotEmpty()) { Text("Undo") }
+            TextButton(onClick = vm::clearRoute, enabled = r.waypoints.isNotEmpty()) { Text("Clear") }
+            TextButton(onClick = onImport) { Text("Import") }
+            TextButton(onClick = onExport, enabled = r.points.size >= 2) { Text("Export") }
+        }
+    }
+}
+
+@Composable
+private fun Banner(text: String, container: Color, content: Color, onDismiss: () -> Unit) {
+    Surface(color = container, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp) {
+        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, Modifier.weight(1f).padding(vertical = 10.dp), color = content, style = MaterialTheme.typography.bodyMedium)
+            IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Dismiss", tint = content) }
         }
     }
 }
@@ -364,17 +471,12 @@ private fun CooldownBanner(cooldown: CooldownState, onDismiss: () -> Unit) {
         }
     }
     val remaining = ((cooldown.untilMillis - now) / 1000).coerceAtLeast(0)
-    Surface(
-        color = if (remaining > 0) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.clickable(onClick = onDismiss),
-    ) {
-        Text(
-            if (remaining > 0) String.format(
-                Locale.US, "Jumped %.1f km. Suggested wait %d:%02d before acting. Tap to dismiss.",
-                cooldown.distanceKm, remaining / 60, remaining % 60,
-            ) else String.format(Locale.US, "Cooldown over after %.1f km jump. Tap to dismiss.", cooldown.distanceKm),
-            Modifier.padding(12.dp),
-        )
-    }
+    Banner(
+        if (remaining > 0) String.format(
+            Locale.US, "Jumped %.1f km. Suggested wait %d:%02d.", cooldown.distanceKm, remaining / 60, remaining % 60,
+        ) else String.format(Locale.US, "Cooldown over after a %.1f km jump.", cooldown.distanceKm),
+        MaterialTheme.colorScheme.tertiaryContainer,
+        MaterialTheme.colorScheme.onTertiaryContainer,
+        onDismiss,
+    )
 }

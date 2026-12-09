@@ -8,6 +8,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +32,15 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            val dark = isSystemInDarkTheme()
+            val colors = when {
+                // Match the phone's wallpaper colours on Android 12+.
+                android.os.Build.VERSION.SDK_INT >= 31 ->
+                    if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colorScheme = colors) {
                 val missing by vm.missingSteps.collectAsStateWithLifecycle()
                 var screen by rememberSaveable { mutableStateOf(Screen.MAP) }
                 val blocked = missing.any { it != SetupStep.OVERLAY && it != SetupStep.DEVELOPER_OPTIONS }

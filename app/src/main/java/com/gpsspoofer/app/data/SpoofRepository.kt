@@ -38,6 +38,8 @@ data class SpoofState(
     val autoWalkLocked: Boolean = false,
     val route: RouteState = RouteState(),
     val cooldown: CooldownState? = null,
+    /** A short note about something in progress, such as finding the real location. */
+    val status: String? = null,
     val lastError: String? = null,
 )
 
@@ -110,6 +112,8 @@ object SpoofRepository {
     fun setSpeed(mode: SpeedMode) = _state.update { it.copy(speedMode = mode) }
 
     fun setError(message: String?) = _state.update { it.copy(lastError = message) }
+
+    fun setStatus(message: String?) = _state.update { it.copy(status = message) }
 
     fun clearCooldown() = _state.update { it.copy(cooldown = null) }
 

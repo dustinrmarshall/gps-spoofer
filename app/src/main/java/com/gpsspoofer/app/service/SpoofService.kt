@@ -20,6 +20,7 @@ import com.gpsspoofer.app.data.SettingsStore
 import com.gpsspoofer.app.data.SpoofRepository
 import com.gpsspoofer.app.location.LocationEngine
 import com.gpsspoofer.app.location.MockLocationEngine
+import com.gpsspoofer.app.location.RealLocation
 import com.gpsspoofer.app.movement.Geo
 import com.gpsspoofer.app.movement.Joystick
 import com.gpsspoofer.app.movement.Realism
@@ -103,6 +104,10 @@ class SpoofService : LifecycleService() {
                     return START_NOT_STICKY
                 }
             }
+            ACTION_JUMP_TO_REAL -> {
+                startSpoofing()
+                jumpToRealLocation()
+            }
             ACTION_TOGGLE_ROUTE -> {
                 startSpoofing()
                 val r = SpoofRepository.state.value.route
@@ -138,6 +143,34 @@ class SpoofService : LifecycleService() {
         SpoofRepository.save(this)
         acquireWakeLock()
         tickJob = lifecycleScope.launch { tickLoop() }
+    }
+
+    private var jumpJob: Job? = null
+
+    /** Briefly removes the fake providers, reads the real position, then spoofs from there. */
+    private fun jumpToRealLocation() {
+        if (jumpJob?.isActive == true) return
+        jumpJob = lifecycleScope.launch {
+            SpoofRepository.setStatus("Finding your real location...")
+            val paused = engine
+            engine = null
+            paused?.stop()
+            delay(300)
+            val real = RealLocation.current(this@SpoofService)
+            if (paused != null) {
+                runCatching { paused.start() }
+                    .onSuccess { engine = paused }
+                    .onFailure { SpoofRepository.setError("Could not restart spoofing: ${it.message}") }
+            }
+            SpoofRepository.setStatus(null)
+            if (real != null) {
+                SpoofRepository.teleport(real)
+                currentSpeed = 0.0
+                publish()
+            } else {
+                SpoofRepository.setError("Couldn't get your real location. Is location turned on?")
+            }
+        }
     }
 
     private suspend fun tickLoop() {
@@ -311,6 +344,7 @@ class SpoofService : LifecycleService() {
         const val ACTION_SHOW_JOYSTICK = "com.gpsspoofer.app.SHOW_JOYSTICK"
         const val ACTION_HIDE_JOYSTICK = "com.gpsspoofer.app.HIDE_JOYSTICK"
         const val ACTION_TOGGLE_ROUTE = "com.gpsspoofer.app.TOGGLE_ROUTE"
+        const val ACTION_JUMP_TO_REAL = "com.gpsspoofer.app.JUMP_TO_REAL"
         private const val CHANNEL_ID = "spoof"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 200L
@@ -326,6 +360,10 @@ class SpoofService : LifecycleService() {
 
         fun hideJoystick(context: Context) {
             context.startService(intent(context, ACTION_HIDE_JOYSTICK))
+        }
+
+        fun jumpToRealLocation(context: Context) {
+            context.startService(intent(context, ACTION_JUMP_TO_REAL))
         }
 
         fun stop(context: Context) {
