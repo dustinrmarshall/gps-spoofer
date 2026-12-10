@@ -1,7 +1,24 @@
 # GPS Spoofer
 
+[![Download APK](https://img.shields.io/badge/Download-APK-3DDC84?logo=android&logoColor=white)](https://github.com/dustinrmarshall/gps-spoofer/releases/download/latest-debug/gps-spoofer-debug.apk)
+[![Android build](https://github.com/dustinrmarshall/gps-spoofer/actions/workflows/android.yml/badge.svg)](https://github.com/dustinrmarshall/gps-spoofer/actions/workflows/android.yml)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-informational)
+
 An Android app that fakes your device's GPS location, with a floating joystick for walking,
-jogging, biking or driving around manually.
+jogging, biking or driving around manually. No root needed.
+
+**[⬇ Download the latest APK](https://github.com/dustinrmarshall/gps-spoofer/releases/download/latest-debug/gps-spoofer-debug.apk)**
+(or see the [latest-debug release page](https://github.com/dustinrmarshall/gps-spoofer/releases/tag/latest-debug))
+
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Usage](#usage)
+- [Troubleshooting](#troubleshooting)
+- [Build from source](#build-from-source)
+- [Code layout](#code-layout)
+- [Note](#note)
 
 ## Features
 
@@ -28,27 +45,103 @@ jogging, biking or driving around manually.
 Not included: spoofing only for chosen apps. That needs root with an LSPosed module, which is a
 separate project.
 
+Screenshots are coming once the app has been tried on a real device.
+
 ## Install
-
-Every push builds a debug APK on GitHub Actions and publishes it to the
-[latest-debug release](../../releases/tag/latest-debug). Download `gps-spoofer-debug.apk` there
-and install it.
-
-On the phone:
-
-1. Open the app and follow the setup checklist.
-2. In Developer options, set **Select mock location app** to **GPS Spoofer**.
-3. Long-press the map to pick a spot, tap **Start spoofing**, then **Joystick**.
 
 Requires Android 8.0 (API 26) or newer.
 
-## Build locally
+### 1. Download and install the APK
+
+1. On your phone, open the
+   [download link](https://github.com/dustinrmarshall/gps-spoofer/releases/download/latest-debug/gps-spoofer-debug.apk)
+   and save `gps-spoofer-debug.apk`.
+2. Open the downloaded file. If Android blocks it, tap **Settings** in the prompt and turn on
+   **Allow from this source** for your browser or file manager, then go back and tap **Install**.
+3. If Play Protect warns about an unknown app, tap **More details → Install anyway**. The APK is
+   a debug build that GitHub Actions makes from this repo's source, so it isn't signed by a
+   Play Store developer key.
+
+The APK is rebuilt on every push, so the link always points at the newest build. To update,
+download and install it again over the old one; your settings and places are kept.
+
+### 2. Turn on Developer options
+
+1. Open **Settings → About phone** (on some phones **Settings → About phone → Software
+   information**).
+2. Tap **Build number** seven times. Enter your PIN if asked. You'll see "You are now a
+   developer!".
+
+### 3. Choose GPS Spoofer as the mock location app
+
+1. Open **Settings → System → Developer options** (on Samsung, it's at the bottom of Settings).
+2. Scroll to **Debugging** and tap **Select mock location app**.
+3. Choose **GPS Spoofer**.
+
+### 4. Grant permissions
+
+Open GPS Spoofer. The setup checklist shows what's still missing and opens the right screen
+for each item:
+
+| Permission | Why |
+| --- | --- |
+| Location | To find your real location and show it on the map |
+| Notifications | For the foreground service notification and its buttons (Android 13+) |
+| Display over other apps | For the floating joystick |
+
+When every line in the checklist is green, you're ready.
+
+## Usage
+
+1. **Pick a spot**: long-press the map, search for a place, or type coordinates like
+   `40.7580, -73.9855`.
+2. **Start spoofing**: tap **Start spoofing**. Other apps now see the fake location.
+3. **Move around**: tap **Joystick** and switch to the app you want. Drag the stick to move;
+   tap the joystick's top bar to change between Walk, Jog, Bike and Drive.
+4. **Follow a route** (optional): turn on **Route**, tap points on the map, choose Once, Loop
+   or Back and forth, and tap **Play**. Turn on **Snap to roads** to follow streets, or import
+   a GPX/KML file.
+5. **Stop**: tap **Stop** in the app, the notification or the Quick Settings tile. Your real
+   location comes back within a few seconds.
+
+Tips:
+
+- Add the **GPS Spoofer** Quick Settings tile (pull down the shade, tap the pencil) to start and
+  stop without opening the app.
+- Save spots you use often as **Places**.
+- After a big jump, check the **cooldown** timer before moving again in apps that watch for
+  impossible travel.
+
+## Troubleshooting
+
+- **The location doesn't change in another app**: make sure GPS Spoofer is still the selected
+  mock location app, and that spoofing is on (the notification is showing). Some apps cache the
+  location, so close and reopen them.
+- **The location jumps back to the real one**: turn off Wi‑Fi scanning and Bluetooth scanning
+  in **Settings → Location → Location services**, so the phone doesn't mix in real fixes.
+- **The joystick doesn't appear**: allow **Display over other apps** for GPS Spoofer.
+- **"App not installed"**: uninstall any older copy signed with a different key, then install
+  again.
+- **The service stops in the background**: set GPS Spoofer's battery usage to **Unrestricted**
+  in its app info.
+
+## Build from source
 
 Needs JDK 17 and the Android SDK (API 35).
 
 ```
+git clone https://github.com/dustinrmarshall/gps-spoofer.git
+cd gps-spoofer
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+The APK ends up at `app/build/outputs/apk/debug/app-debug.apk`. Install it with
+`adb install -r app/build/outputs/apk/debug/app-debug.apk`, or open the project in Android
+Studio and press Run.
+
+GitHub Actions ([android.yml](.github/workflows/android.yml)) runs the same command on every
+push and pull request, and on pushes it publishes the APK to the
+[latest-debug release](https://github.com/dustinrmarshall/gps-spoofer/releases/tag/latest-debug).
 
 ## Code layout
 
