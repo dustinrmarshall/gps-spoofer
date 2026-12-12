@@ -35,6 +35,10 @@ jogging, biking or driving around manually. No root needed.
 - **Routes**: turn on Route, tap the map to add points, then Play. Once, Loop or Back and forth.
   **Snap to roads** follows streets for the current speed (foot, bike or car) using the public
   OSRM servers at routing.openstreetmap.de. Import GPX or KML tracks and export routes as GPX.
+  **Reset** rewinds a route to its first point.
+- **Share routes over Wi‑Fi**: send the current route to another phone on the same network
+  that has GPS Spoofer open. The other phone gets an Accept / Decline prompt. No account or
+  internet needed.
 - **Teleport cooldown**: after a long jump, shows how long a real trip would take.
 - **Places**: save favorites, and jump back to recent spots.
 - **Quick Settings tile** and notification buttons for Joystick, Play/Pause route and Stop.
@@ -100,7 +104,7 @@ When every line in the checklist is green, you're ready.
    tap the joystick's top bar to change between Walk, Jog, Bike and Drive.
 4. **Follow a route** (optional): turn on **Route**, tap points on the map, choose Once, Loop
    or Back and forth, and tap **Play**. Turn on **Snap to roads** to follow streets, or import
-   a GPX/KML file.
+   a GPX/KML file. **Reset** takes you back to the start of the route.
 5. **Stop**: tap **Stop** in the app, the notification or the Quick Settings tile. Your real
    location comes back within a few seconds.
 
@@ -109,6 +113,8 @@ Tips:
 - Add the **GPS Spoofer** Quick Settings tile (pull down the shade, tap the pencil) to start and
   stop without opening the app.
 - Save spots you use often as **Places**.
+- To give a friend your route, have both phones on the same Wi‑Fi with GPS Spoofer open, then
+  tap **Share** under the route and pick their phone.
 - After a big jump, check the **cooldown** timer before moving again in apps that watch for
   impossible travel.
 
@@ -122,6 +128,8 @@ Tips:
 - **The joystick doesn't appear**: allow **Display over other apps** for GPS Spoofer.
 - **"App not installed"**: uninstall any older copy signed with a different key, then install
   again.
+- **Share can't find the other phone**: both phones must be on the same Wi‑Fi with GPS Spoofer
+  open on screen. Guest networks and some public Wi‑Fi block phones from seeing each other.
 - **The service stops in the background**: set GPS Spoofer's battery usage to **Unrestricted**
   in its app info.
 
@@ -153,6 +161,7 @@ push and pull request, and on pushes it publishes the APK to the
 | `service` | `SpoofService`, the foreground service that ticks movement and publishes fixes; the Quick Settings tile |
 | `overlay` | The floating joystick window |
 | `setup` | Setup checks and the settings screens that fix them |
+| `share` | Route sharing between phones on the same network: mDNS discovery and a small TCP transfer |
 | `data` | Shared state, settings, and saved places |
 | `ui` | Compose screens and the view model |
 

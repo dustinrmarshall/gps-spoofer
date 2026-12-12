@@ -67,6 +67,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Other phones can only find this one while the app is on screen.
+        vm.setShareReceiving(true)
+    }
+
+    override fun onStop() {
+        vm.setShareReceiving(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // The user may be returning from a settings screen.
