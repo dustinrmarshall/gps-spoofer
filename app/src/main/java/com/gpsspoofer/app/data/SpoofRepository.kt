@@ -155,6 +155,28 @@ object SpoofRepository {
         }
     }
 
+    /**
+     * Rewinds the route to its start: stops playback, zeroes progress and puts the spoofed
+     * position back on the first point. The waypoints are kept.
+     */
+    fun resetRoute() = _state.update {
+        val r = it.route
+        val start = r.points.firstOrNull() ?: return@update it
+        it.copy(
+            position = start, speedMps = 0f,
+            route = r.copy(playing = false, progress = 0.0, version = r.version + 1),
+        )
+    }
+
+    /** Replaces the route with one received from another phone. */
+    fun setSharedRoute(waypoints: List<LatLng>, points: List<LatLng>, snapped: Boolean, repeat: RepeatMode) =
+        _state.update {
+            it.copy(route = RouteState(
+                waypoints = waypoints, points = points, snapped = snapped, repeat = repeat,
+                lengthM = length(points), version = it.route.version + 1,
+            ))
+        }
+
     fun cycleRepeat() = _state.update { it.copy(route = it.route.copy(repeat = it.route.repeat.next())) }
 
     fun setRouteProgress(progress: Double, finished: Boolean) = _state.update {

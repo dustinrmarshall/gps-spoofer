@@ -36,13 +36,18 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +90,8 @@ import com.gpsspoofer.app.movement.LatLng
 import com.gpsspoofer.app.movement.SpeedMode
 import com.gpsspoofer.app.setup.SetupChecks
 import com.gpsspoofer.app.setup.SetupStep
+import com.gpsspoofer.app.share.Peer
+import com.gpsspoofer.app.share.SharedRoute
 import kotlinx.coroutines.delay
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -119,6 +126,8 @@ fun MapScreen(
     var routeMode by rememberSaveable { mutableStateOf(false) }
     val routeModeNow by rememberUpdatedState(routeMode)
     var centerOnNextMove by remember { mutableStateOf(false) }
+    var showShare by rememberSaveable { mutableStateOf(false) }
+    val incoming by vm.incomingRoute.collectAsStateWithLifecycle()
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::importTrack)
@@ -372,6 +381,10 @@ fun MapScreen(
                             vm = vm,
                             onImport = { importLauncher.launch(arrayOf("*/*")) },
                             onExport = { exportLauncher.launch("route.gpx") },
+                            onShare = {
+                                vm.openShareSheet()
+                                showShare = true
+                            },
                         )
                     }
 
@@ -397,6 +410,135 @@ fun MapScreen(
             }
         }
     }
+
+    if (showShare) {
+        val peers by vm.peers.collectAsStateWithLifecycle()
+        val status by vm.sendStatus.collectAsStateWithLifecycle()
+        ShareRouteDialog(
+            peers = peers,
+            status = status,
+            onSend = vm::sendRoute,
+            onDismiss = {
+                vm.closeShareSheet()
+                showShare = false
+            },
+        )
+    }
+
+    incoming?.let { route ->
+        IncomingRouteDialog(
+            route = route,
+            onAccept = {
+                vm.acceptIncomingRoute()
+                routeMode = true
+                centerOn(route.points.first())
+            },
+            onDecline = vm::declineIncomingRoute,
+        )
+    }
+}
+
+@Composable
+private fun ShareRouteDialog(peers: List<Peer>, status: SendStatus, onSend: (Peer) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Share, null) },
+        title = { Text("Share route") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Phones on this Wi-Fi with GPS Spoofer open show up here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (peers.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("Looking for nearby phones...", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                            items(peers, key = { it.name }) { peer ->
+                                val sending = status is SendStatus.Sending && status.to == peer.name
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = status !is SendStatus.Sending) { onSend(peer) }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(36.dp)
+                                            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            peer.name.take(1).uppercase(Locale.getDefault()),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        peer.name, Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Filled.Share, "Send", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+                when (status) {
+                    is SendStatus.Sent -> StatusLine(
+                        Icons.Filled.CheckCircle,
+                        "Sent to ${status.to}. They'll be asked to accept it.",
+                        MaterialTheme.colorScheme.primary,
+                    )
+                    is SendStatus.Failed -> StatusLine(Icons.Filled.Warning, status.message, MaterialTheme.colorScheme.error)
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+@Composable
+private fun StatusLine(icon: ImageVector, text: String, tint: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), tint = tint)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = tint)
+    }
+}
+
+@Composable
+private fun IncomingRouteDialog(route: SharedRoute, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val km = route.points.zipWithNext().sumOf { (a, b) -> com.gpsspoofer.app.movement.Geo.distance(a, b) } / 1000.0
+    AlertDialog(
+        // Make the choice explicit, so a stray tap outside doesn't throw the route away.
+        onDismissRequest = {},
+        icon = { Icon(Icons.Filled.Share, null) },
+        title = { Text("Route from ${route.sender}") },
+        text = {
+            Text(
+                String.format(
+                    Locale.US, "%d points · %.2f km%s. Accepting replaces your current route.",
+                    route.waypoints.size, km, if (route.snapped) " on roads" else "",
+                ),
+            )
+        },
+        confirmButton = { Button(onClick = onAccept) { Text("Accept") } },
+        dismissButton = { TextButton(onClick = onDecline) { Text("Decline") } },
+    )
 }
 
 @Composable
@@ -434,7 +576,7 @@ private fun StatusRow(running: Boolean, position: LatLng, speedMps: Float) {
 }
 
 @Composable
-private fun RouteControls(vm: MainViewModel, onImport: () -> Unit, onExport: () -> Unit) {
+private fun RouteControls(vm: MainViewModel, onImport: () -> Unit, onExport: () -> Unit, onShare: () -> Unit) {
     val state by vm.spoof.collectAsStateWithLifecycle()
     val r = state.route
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -447,11 +589,21 @@ private fun RouteControls(vm: MainViewModel, onImport: () -> Unit, onExport: () 
             ),
             style = MaterialTheme.typography.labelLarge,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             FilledTonalButton(onClick = vm::toggleRoutePlaying, enabled = r.points.size >= 2) {
                 Icon(if (r.playing) Icons.Filled.Close else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (r.playing) "Pause" else "Play")
+            }
+            // Rewinds to the first point; enabled once the route has been started.
+            OutlinedButton(onClick = vm::resetRoute, enabled = r.points.size >= 2 && (r.progress > 0.0 || r.playing)) {
+                Icon(painterResource(R.drawable.ic_restart), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Reset")
             }
             OutlinedButton(onClick = vm::cycleRepeat) {
                 Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
@@ -460,6 +612,11 @@ private fun RouteControls(vm: MainViewModel, onImport: () -> Unit, onExport: () 
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = onShare, enabled = r.points.size >= 2) {
+                Icon(Icons.Filled.Share, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share")
+            }
             TextButton(onClick = vm::snapRouteToRoads, enabled = r.waypoints.size >= 2) { Text("Snap to roads") }
             TextButton(onClick = vm::undoWaypoint, enabled = r.waypoints.isNotEmpty()) { Text("Undo") }
             TextButton(onClick = vm::clearRoute, enabled = r.waypoints.isNotEmpty()) { Text("Clear") }

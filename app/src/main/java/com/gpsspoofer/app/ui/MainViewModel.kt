@@ -15,6 +15,9 @@ import com.gpsspoofer.app.route.RoadRouter
 import com.gpsspoofer.app.route.TrackFiles
 import com.gpsspoofer.app.movement.LatLng
 import com.gpsspoofer.app.service.SpoofService
+import com.gpsspoofer.app.share.LanShare
+import com.gpsspoofer.app.share.Peer
+import com.gpsspoofer.app.share.SharedRoute
 import com.gpsspoofer.app.setup.SetupChecks
 import com.gpsspoofer.app.setup.SetupStep
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,14 @@ import java.net.URL
 import java.net.URLEncoder
 
 data class SearchResult(val name: String, val position: LatLng)
+
+/** Where sending a route to another phone stands. */
+sealed interface SendStatus {
+    data object Idle : SendStatus
+    data class Sending(val to: String) : SendStatus
+    data class Sent(val to: String) : SendStatus
+    data class Failed(val message: String) : SendStatus
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val spoof: StateFlow<SpoofState> = SpoofRepository.state
@@ -48,6 +59,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching.asStateFlow()
+
+    private val lan = LanShare(app, viewModelScope)
+    /** Phones on this network with the app open, while the share sheet is showing. */
+    val peers: StateFlow<List<Peer>> = lan.peers
+    /** A route another phone sent, waiting for Accept or Decline. */
+    val incomingRoute: StateFlow<SharedRoute?> = lan.incoming
+
+    private val _sendStatus = MutableStateFlow<SendStatus>(SendStatus.Idle)
+    val sendStatus: StateFlow<SendStatus> = _sendStatus.asStateFlow()
 
     init {
         SpoofRepository.load(app)
@@ -94,6 +114,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearRoute() = SpoofRepository.clearRoute()
 
     fun cycleRepeat() = SpoofRepository.cycleRepeat()
+
+    fun resetRoute() = SpoofRepository.resetRoute()
+
+    // Sharing routes over the local network
+
+    /** Listen for routes from other phones. Called while the app is in the foreground. */
+    fun setShareReceiving(on: Boolean) = if (on) lan.startReceiving() else lan.stopReceiving()
+
+    fun openShareSheet() {
+        _sendStatus.value = SendStatus.Idle
+        lan.startDiscovery()
+    }
+
+    fun closeShareSheet() {
+        lan.stopDiscovery()
+        _sendStatus.value = SendStatus.Idle
+    }
+
+    fun sendRoute(peer: Peer) {
+        val r = spoof.value.route
+        if (r.points.size < 2 || _sendStatus.value is SendStatus.Sending) return
+        val payload = SharedRoute(lan.deviceName, r.waypoints, r.points, r.snapped, r.repeat)
+        viewModelScope.launch {
+            _sendStatus.value = SendStatus.Sending(peer.name)
+            _sendStatus.value = runCatching { lan.send(peer, payload) }.fold(
+                onSuccess = { SendStatus.Sent(peer.name) },
+                onFailure = { SendStatus.Failed(it.message ?: "Couldn't send the route") },
+            )
+        }
+    }
+
+    fun acceptIncomingRoute() {
+        val r = lan.incoming.value ?: return
+        SpoofRepository.setSharedRoute(r.waypoints, r.points, r.snapped, r.repeat)
+        lan.dismissIncoming()
+    }
+
+    fun declineIncomingRoute() = lan.dismissIncoming()
+
+    override fun onCleared() {
+        lan.stopDiscovery()
+        lan.stopReceiving()
+    }
 
     fun toggleRoutePlaying() {
         val s = spoof.value
